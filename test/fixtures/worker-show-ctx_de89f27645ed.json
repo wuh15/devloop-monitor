@@ -1,0 +1,1 @@
+{"ok":true,"result":{"dispatchId":"ctx_de89f27645ed","taskId":"task_d9726e285def","runId":"run_b592312a2d54","state":"succeeded","stage":"settled","liveness":"exited","terminal":"term_86156894-f51d-4158-9bf0-b1dea31c64b1","terminalState":"released","workspace":"19c29b65-118c-4028-ac14-812536b0e2a9::/home/user/orca/workspaces/todo-app/fix-example","waitingOnHuman":"unknown"}}

@@ -1,0 +1,59 @@
+{
+  "manifestVersion": 2,
+  "id": "devloop-monitor",
+  "name": "Dev-loop Monitor",
+  "version": "0.1.0",
+  "description": "Live view of dev-loop orchestration runs: coordinator, coder and reviewer rounds, verdicts and escalations.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "devloop-monitor",
+        "title": "Dev-loop Monitor",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "orcaPath",
+        "title": "Orca CLI executable",
+        "description": "Executable used for the read-only `orchestration` queries. Empty uses $ORCA_CLI_COMMAND, else the Linux CLI shim.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "pollSeconds",
+        "title": "Poll interval (seconds)",
+        "description": "How often the worker re-reads the run while a panel is open.",
+        "type": "integer",
+        "default": 3,
+        "minimum": 1,
+        "maximum": 60
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
