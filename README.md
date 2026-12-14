@@ -13,7 +13,9 @@ sessions; this one reads `orca orchestration` runs.
   the runs newest first and probes, in batches of five, the runs ahead of the first run known to
   be active whose status is unknown or stale, so a newer run that starts is picked up without a
   Refresh; runs behind the active one are not probed. Falls back to the newest run.
-  Your pick is remembered; a pick whose run was deleted falls back to this automatic choice.
+  Your pick is remembered per workspace, so panels in different workspaces or windows keep their
+  own choice; a pick whose run was deleted falls back to this automatic choice. Several open
+  panels share one worker, and each receives only the updates of the run it shows.
   Run ids the CLI allowlist would refuse are not listed.
 - **Flow**, one card per step, in order:
   - **Coordinator**: the run objective and the overall status, taken from where the latest step

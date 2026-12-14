@@ -28,8 +28,8 @@ import './protocol.ts'
 
 /** Latest snapshot from the worker; null until it answers. */
 const snapshot = atom<Snapshot | null>(null)
-/** Run the person picked; null follows the newest active run. */
-const pickedRun = atom<string | null>('pickedRun', null, { persist: 'plugin' })
+/** Run the person picked, remembered per workspace (each window/workspace keeps its own); null follows the newest active run. */
+const pickedRun = atom<string | null>('pickedRun', null, { persist: 'workspace' })
 /** Last focus attempt that failed, shown under the flow. */
 const focusNote = atom<string | null>(null)
 const loadError = atom<string | null>(null)
