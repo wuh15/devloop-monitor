@@ -7,7 +7,18 @@ sessions; this one reads `orca orchestration` runs.
 
 ## What it shows
 
-- **Run picker**: every orchestration run except legacy ones (the newest 50). By default it
+- **View**: *All active runs* (default) or *One run*, remembered per workspace.
+  - **All active runs**: one card per run that has unfinished tasks, newest first, so the loops
+    of several projects can be followed side by side. Each card shows the run objective, its
+    overall status badge and review-round count; the flow and the event log fold out underneath
+    (open by default when only one run is shown). The worker probes the activity of the newest
+    10 runs for this view instead of stopping at the first active one, and every snapshot's run
+    list carries `active` for the runs it probed. A run that finishes while shown stays on the
+    list, marked *finished*, and is no longer polled; with no active run the newest run is shown.
+    Each active run has its own `devloop.watch`; the default run's watch also carries the run
+    list (`overview: true`) that decides which runs are shown.
+  - **One run**: the run picker and flow described below.
+- **Run picker** (one-run view): every orchestration run except legacy ones (the newest 50). By default it
   follows the newest *active* run: one whose `task-list` has a task with a string status that is
   not finished (tasks without a readable status count as unknown, not active). Every poll walks
   the runs newest first and probes, in batches of five, the runs ahead of the first run known to

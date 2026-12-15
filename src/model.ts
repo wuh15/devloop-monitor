@@ -11,6 +11,8 @@ export interface RunSummary {
   id: string
   objective: string
   legacy: boolean
+  /** Whether the run has unfinished tasks, when the worker probed it (absent: not probed). */
+  active?: boolean
 }
 
 export interface EscalationInfo {

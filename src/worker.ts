@@ -45,6 +45,11 @@ export const LIMITS = {
   inactiveTtlMs: 120_000,
   /** Activity probes run in batches of this size, newest runs first, until an active run is found. */
   maxActivityProbes: 5,
+  /**
+   * Overview (a panel showing every active run): this many newest runs are all probed, not only
+   * the ones ahead of the first active run, so every active run among them is known.
+   */
+  maxOverviewRuns: 10,
   maxErrorChars: 500,
   maxRunsInSnapshot: 50,
   /** Coalesce posts: at most one per this interval, and at most `postWindowMax` per window. */
@@ -65,6 +70,8 @@ type Watcher = {
   /** undefined: an old-format watch that did not say (versions alone decide). */
   shown: string | null | undefined
   since: number
+  /** The panel shows every active run: activity of the newest runs must all be known. */
+  overview: boolean
   resolve: (snapshot: Snapshot | null) => void
 }
 
@@ -186,7 +193,7 @@ class Monitor {
   private lastPostAt = 0
   private lastWatchEnd = 0
   /** Snapshot requests in flight; one whose signal aborted (panel closed) no longer counts. */
-  private readonly demands = new Set<{ signal?: AbortSignal }>()
+  private readonly demands = new Set<{ signal?: AbortSignal; overview?: boolean }>()
   private polling: Promise<void> | null = null
   /** Forced refreshes waiting for the running poll, merged into one. */
   private queued: { runIds: Set<string | null>; signals: (AbortSignal | undefined)[]; promise: Promise<void> } | null = null
@@ -218,13 +225,14 @@ class Monitor {
    * that arrive while one is queued share it, and a queued one whose requests were all cancelled
    * (panel closed) is skipped.
    */
-  async snapshot(runId: string | null | undefined, force: boolean, signal?: AbortSignal): Promise<Snapshot> {
+  async snapshot(runId: string | null | undefined, force: boolean, signal?: AbortSignal, overview = false): Promise<Snapshot> {
     const wanted = runId && isValidId(runId) ? runId : null
     if (!force) {
       const cached = this.currentSnapshot(wanted)
-      if (cached) return cached
+      // An overview needs the activity of the newest runs; a cache made without it is not enough.
+      if (cached && (!overview || this.overviewKnown())) return cached
     }
-    const demand = { signal }
+    const demand = { signal, overview }
     this.demands.add(demand)
     try {
       await this.pollOnce([wanted], force, signal)
@@ -240,8 +248,8 @@ class Monitor {
   }
 
   /** Tests: one regular (not forced) poll, as the 3-second loop runs it, on behalf of a request. */
-  async pollForTests(runIds: (string | null)[] = [null]): Promise<void> {
-    const demand = {}
+  async pollForTests(runIds: (string | null)[] = [null], overview = false): Promise<void> {
+    const demand = { overview }
     this.demands.add(demand)
     try {
       await this.pollOnce(runIds, false)
@@ -256,7 +264,8 @@ class Monitor {
     instance: string | null,
     shownInput: string | null | undefined,
     panelId: string | null,
-    signal: AbortSignal
+    signal: AbortSignal,
+    overview = false
   ): Promise<{ snapshot: Snapshot | null; again: boolean }> {
     const wanted = runId && isValidId(runId) ? runId : null
     // A `since` from another (earlier) worker instance says nothing about our versions.
@@ -279,7 +288,7 @@ class Monitor {
         resolve({ snapshot, again })
       }
       const onAbort = (): void => finish(null, false)
-      const watcher: Watcher = { panelId, runId: wanted, shown, since, resolve: (s) => finish(s, !this.stopped) }
+      const watcher: Watcher = { panelId, runId: wanted, shown, since, overview, resolve: (s) => finish(s, !this.stopped) }
       const hold = setTimeout(() => finish(null, !this.stopped), LIMITS.watchHoldMs)
       signal.addEventListener('abort', onAbort, { once: true })
       // This re-subscription is what the grace period waited for: it is used up, so if this watch
@@ -352,6 +361,20 @@ class Monitor {
     }, 300)
   }
 
+  /** Whether a pending watch or request belongs to a panel that shows every active run. */
+  private overviewWanted(): boolean {
+    for (const w of this.watchers) if (w.overview) return true
+    for (const d of this.demands) if (d.overview && !d.signal?.aborted) return true
+    return false
+  }
+
+  /** Whether the activity of every run an overview covers has been probed (stale or not). */
+  private overviewKnown(): boolean {
+    return visibleRuns(this.runs)
+      .slice(0, LIMITS.maxOverviewRuns)
+      .every((r) => this.activity.has(r.id))
+  }
+
   private watchedRuns(): (string | null)[] {
     return [...new Set([...this.watchers].map((w) => w.runId))]
   }
@@ -409,9 +432,10 @@ class Monitor {
     }
     // A pick that no longer exists (deleted run, stale persisted choice) follows the default.
     const wanted = (runIds.length ? runIds : [null]).map((id) => (id && this.runs.some((r) => r.id === id) ? id : null))
-    if (wanted.includes(null)) {
+    const overview = this.overviewWanted()
+    if (wanted.includes(null) || overview) {
       try {
-        await this.refreshActivity(fresh)
+        await this.refreshActivity(fresh, overview)
       } catch (err) {
         this.orca.log(`activity probe failed: ${message(err)}`)
       }
@@ -455,18 +479,24 @@ class Monitor {
    * older active run is cached. Runs behind the first active one are never probed. Inactive runs
    * among the newest few are re-probed as often as active ones; older ones less often. `fresh`
    * (Refresh) re-probes everything it walks past. Stops between batches once no one wants data.
+   * `overview` (a panel shows every active run): the newest `maxOverviewRuns` runs are all walked
+   * and kept as current as active ones; past them the walk stops at the first active run as usual.
    */
-  private async refreshActivity(fresh: boolean): Promise<void> {
+  private async refreshActivity(fresh: boolean, overview = false): Promise<void> {
     const runs = visibleRuns(this.runs).slice(0, LIMITS.maxRunsInSnapshot)
     const probed = new Set<string>()
     for (let round = 0; round <= Math.ceil(runs.length / LIMITS.maxActivityProbes); round++) {
       const now = Date.now()
       const batch: RunSummary[] = []
+      let activeSeen = false
       for (const [index, r] of runs.entries()) {
         const known = this.activity.get(r.id)
-        const ttl = known?.active || index < LIMITS.maxActivityProbes ? LIMITS.activityTtlMs : LIMITS.inactiveTtlMs
+        const covered = overview && index < LIMITS.maxOverviewRuns
+        const ttl = known?.active || covered || index < LIMITS.maxActivityProbes ? LIMITS.activityTtlMs : LIMITS.inactiveTtlMs
         const current = known && now - known.at <= ttl && (!fresh || probed.has(r.id))
-        if (current && known.active) break // older runs cannot be the newest active one
+        // Older runs cannot be the newest active one; an overview still walks all the runs it covers.
+        if (!covered && (activeSeen || (current && known.active))) break
+        if (current && known.active) activeSeen = true
         if (current || probed.has(r.id)) continue
         batch.push(r)
         if (batch.length >= LIMITS.maxActivityProbes) break
@@ -570,7 +600,12 @@ class Monitor {
     const visible = visibleRuns(this.runs).slice(0, LIMITS.maxRunsInSnapshot)
     const extra = this.runs.find((r) => r.id === selected)
     const list = extra && !visible.includes(extra) ? [...visible, extra] : visible
-    return list.map((r) => ({ ...r, objective: excerpt(r.objective, 200) ?? '' }))
+    return list.map((r) => {
+      const active = this.activity.get(r.id)?.active
+      const summary: RunSummary = { ...r, objective: excerpt(r.objective, 200) ?? '' }
+      if (active !== undefined) summary.active = active
+      return summary
+    })
   }
 
   private publish(runId: string, raw: RawRunData, error: string | null): void {
@@ -708,7 +743,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   active = monitor
   await monitor.loadSettings()
   orca.settings.onDidChange(() => void monitor.loadSettings())
-  orca.panels.handle('devloop.snapshot', (input, { signal }) => monitor.snapshot(input?.runId, input?.force === true, signal))
+  orca.panels.handle('devloop.snapshot', (input, { signal }) =>
+    monitor.snapshot(input?.runId, input?.force === true, signal, input?.overview === true)
+  )
   orca.panels.handle('devloop.watch', (input, { panel, signal }) =>
     monitor.watch(
       input?.runId,
@@ -716,7 +753,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       typeof input?.instance === 'string' ? input.instance : null,
       input?.shown === undefined ? undefined : typeof input.shown === 'string' ? input.shown : null,
       panel?.id ?? null,
-      signal
+      signal,
+      input?.overview === true
     )
   )
   orca.panels.handle('devloop.focus', (input) => monitor.focus(input?.terminalId))

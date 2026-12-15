@@ -12,6 +12,8 @@ panel.RETRY.maxMs = 40
 panel.RETRY.idleMs = 10
 
 const idle = () => ({ snapshot: null, again: false })
+// These tests cover the one-run view; the all-runs view has its own tests (panel.overview.test.tsx).
+const SINGLE = { workspace: { viewMode: 'single' } }
 
 let view: TestPanel | undefined
 afterEach(async () => {
@@ -32,7 +34,7 @@ async function until(cond: () => boolean, ms = 2_000): Promise<void> {
 test('draws the complete run as a flow with verdicts, blocking items and events', async () => {
   const snap = snapshotOf(completeRaw())
   const host = mockHost({ requests: { 'devloop.snapshot': () => snap, 'devloop.watch': idle } })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   for (const label of ['Coordinator', 'Coder', 'Review r1', 'Fix after review 1', 'Review r2', 'Waiting for permission']) {
     assert.ok(view.find({ text: label }), `card ${label}`)
   }
@@ -58,7 +60,7 @@ test('clicking a node focuses its terminal through the worker', async () => {
       }
     }
   })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   await view.press({ label: 'Focus Fix after review 1 terminal' })
   assert.deepEqual(focused, ['term_3a5a5074-8df8-4c4d-8e0c-817e66c047b0'])
   assert.ok(view.find({ text: /Terminal of Fix after review 1 is not available/ }))
@@ -67,7 +69,7 @@ test('clicking a node focuses its terminal through the worker', async () => {
 
 test('worker posts update the flow: running review, then waiting', async () => {
   const host = mockHost({ requests: { 'devloop.snapshot': () => snapshotOf(reviewRunningRaw(), 1), 'devloop.watch': idle } })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   assert.ok(view.find({ text: 'Review r2 running' }))
   await view.post('devloop.changed', snapshotOf(waitingRaw(), 2))
   assert.ok(view.find({ text: '1 worker waiting for a person' }))
@@ -78,14 +80,14 @@ test('worker posts update the flow: running review, then waiting', async () => {
 
 test('empty state', async () => {
   const empty = { ...snapshotOf(null), runs: [], runId: null, defaultRunId: null }
-  view = await mount(panel, { host: mockHost({ requests: { 'devloop.snapshot': () => empty, 'devloop.watch': idle } }) })
+  view = await mount(panel, { host: mockHost({ requests: { 'devloop.snapshot': () => empty, 'devloop.watch': idle } }), persisted: SINGLE })
   assert.ok(view.find({ type: 'EmptyState' }))
-  assert.equal(view.find({ type: 'Select' }), null, 'no run picker without runs')
+  assert.equal(view.find({ type: 'Select', label: 'Run' }), null, 'no run picker without runs')
 })
 
 test('a query error is shown as an error, not as "no runs"', async () => {
   const failed = { ...snapshotOf(null), run: null, error: 'run-list failed: spawn ENOENT' }
-  view = await mount(panel, { host: mockHost({ requests: { 'devloop.snapshot': () => failed, 'devloop.watch': idle } }) })
+  view = await mount(panel, { host: mockHost({ requests: { 'devloop.snapshot': () => failed, 'devloop.watch': idle } }), persisted: SINGLE })
   assert.ok(view.find({ text: /run-list failed: spawn ENOENT/ }))
   assert.equal(view.find({ type: 'EmptyState' }), null)
 })
@@ -104,7 +106,7 @@ test('a failed watch is retried with backoff and live updates resume', async () 
       }
     }
   })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   await until(() => calls >= 3)
   await until(() => !!view?.find({ text: 'PASS after 2 review rounds' }))
   assert.equal(view.find({ text: /Live updates interrupted/ }), null, 'the note clears once updates resume')
@@ -125,7 +127,7 @@ test('Refresh re-queries the CLI (force) and restarts the watch', async () => {
       }
     }
   })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   await until(() => !!view?.find({ text: /Live updates interrupted/ }))
   const before = watches
   await view.press({ label: 'Refresh' })
@@ -136,7 +138,7 @@ test('Refresh re-queries the CLI (force) and restarts the watch', async () => {
 // Review r1 BLOCKING 4: in auto mode only the worker's default run is shown.
 test('auto mode ignores snapshots of a run another panel picked', async () => {
   const host = mockHost({ requests: { 'devloop.snapshot': () => snapshotOf(completeRaw(), 1), 'devloop.watch': idle } })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   const other: Snapshot = {
     ...snapshotOf(waitingRaw(), 5),
     runId: 'run_other',
@@ -168,7 +170,7 @@ test('C1: a restarted worker’s lower version replaces the old one and resets t
       }
     }
   })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   await until(() => watchInputs.length >= 2)
   await until(() => !!view?.find({ text: 'PASS after 2 review rounds' }))
   assert.deepEqual(watchInputs[0], { runId: null, since: 6, instance: 'old', shown: RUN_ID })
@@ -196,7 +198,7 @@ test('C2: a watch answer for another run advances since and is not re-requested 
       }
     }
   })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   await new Promise((r) => setTimeout(r, 200))
   await view.rerender()
   assert.ok(view.find({ text: 'PASS after 2 review rounds' }), 'still showing its own run')
@@ -223,7 +225,7 @@ test('D2: a lower-version snapshot of the new default run replaces the shown run
       }
     }
   })
-  view = await mount(panel, { host })
+  view = await mount(panel, { host, persisted: SINGLE })
   await until(() => watchInputs.length >= 2)
   await until(() => !!view?.find({ text: 'PASS after 2 review rounds' }))
   assert.equal(watchInputs[0].shown, RUN_ID)

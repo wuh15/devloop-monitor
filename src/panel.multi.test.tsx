@@ -29,19 +29,19 @@ function hostRecording(inputs: unknown[]) {
 
 test('the pick is restored from this workspace, not from another one’s pick', async () => {
   const inputs: unknown[] = []
-  view = await mount(panel, { host: hostRecording(inputs), persisted: { workspace: { pickedRun: 'run_other' } } })
+  view = await mount(panel, { host: hostRecording(inputs), persisted: { workspace: { pickedRun: 'run_other', viewMode: 'single' } } })
   assert.deepEqual(inputs[0], { runId: 'run_other', force: false })
 
   // A pick stored under the old plugin-wide scope no longer applies to this workspace.
   await view.unmount()
   const inputs2: unknown[] = []
-  view = await mount(panel, { host: hostRecording(inputs2), persisted: { plugin: { pickedRun: 'run_other' } } })
+  view = await mount(panel, { host: hostRecording(inputs2), persisted: { plugin: { pickedRun: 'run_other' }, workspace: { viewMode: 'single' } } })
   assert.deepEqual(inputs2[0], { runId: null, force: false }, 'auto mode')
 })
 
 test('picking a run stores it for this workspace only', async () => {
   const inputs: unknown[] = []
-  view = await mount(panel, { host: hostRecording(inputs) })
+  view = await mount(panel, { host: hostRecording(inputs), persisted: { workspace: { viewMode: 'single' } } })
   await view.select({ label: 'Run' }, 'run_other')
   assert.equal(view.persisted.workspace.pickedRun, 'run_other')
   assert.equal(view.persisted.plugin.pickedRun, undefined)
